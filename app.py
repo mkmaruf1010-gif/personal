@@ -11,17 +11,34 @@ IMAGE_CANDIDATES = [
     "3d7b1fa7-ecd8-403c-87d3-8372b900bba0_2.jpg",
     "3d7b1fa7-ecd8-403c-87d3-8372b900bba0.jpg",
     "eye.jpg",
+    "eye.jpeg",
     "eye.png",
+    "eye.webp",
 ]
 PLAYER_HTML_PATH = Path("player.html")
 
 
-def load_image_b64() -> str:
+def find_image_bytes() -> tuple[bytes | None, str | None]:
+    root = Path(".")
+
+    # 1. Exact candidate names in root or common subfolders
     for name in IMAGE_CANDIDATES:
-        path = Path(name)
-        if path.exists():
-            return base64.b64encode(path.read_bytes()).decode("ascii")
-    return ""
+        for candidate in (root / name, root / "assets" / name, root / "images" / name):
+            if candidate.exists() and candidate.is_file():
+                return candidate.read_bytes(), str(candidate)
+
+    # 2. Fallback: first image file in root or assets/images
+    patterns = ("*.jpg", "*.jpeg", "*.png", "*.webp")
+    search_dirs = [root, root / "assets", root / "images"]
+    for folder in search_dirs:
+        if not folder.exists():
+            continue
+        for pat in patterns:
+            files = sorted(folder.glob(pat))
+            if files:
+                return files[0].read_bytes(), str(files[0])
+
+    return None, None
 
 
 def main() -> None:
@@ -32,6 +49,10 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Display Settings")
+        uploaded_img = st.file_uploader(
+            "Fallback Image (if not in repo)",
+            type=["jpg", "jpeg", "png", "webp"],
+        )
         style = st.radio("Style", ["Photo + ASCII", "Pixel Blocks"])
         cols = st.slider("Grid Columns", 60, 160, 108, step=4)
         blink_enabled = st.toggle("Eye Blink", value=True)
@@ -52,15 +73,24 @@ def main() -> None:
         proposal_question = st.text_input("Proposal Question", value="Will you be my girlfriend?")
         yes_message = st.text_input("On YES Message", value="Best answer ever.")
 
-    image_b64 = load_image_b64()
-    if not image_b64:
-        st.error("Reference image not found in repository root.")
+    if uploaded_img is not None:
+        img_bytes = uploaded_img.getvalue()
+        img_source = uploaded_img.name
+    else:
+        img_bytes, img_source = find_image_bytes()
+
+    if not img_bytes:
+        st.error(
+            "Reference image not found in repository root. "
+            "Upload your image to the GitHub repo root (next to app.py) or select one from the sidebar."
+        )
         return
 
     if not PLAYER_HTML_PATH.exists():
         st.error("player.html missing in repository root.")
         return
 
+    image_b64 = base64.b64encode(img_bytes).decode("ascii")
     story_lines = [line.strip() for line in story_lines_raw.splitlines() if line.strip()] or [
         "This is the most beautiful eye I have ever seen."
     ]
@@ -81,6 +111,7 @@ def main() -> None:
     ).replace("</script>", "<\\/script>")
 
     html = PLAYER_HTML_PATH.read_text(encoding="utf-8").replace("__PAYLOAD_JSON__", payload_json)
+    st.caption(f"Loaded image: {img_source}")
     components.html(html, height=820, scrolling=False)
 
 
