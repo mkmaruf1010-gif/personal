@@ -40,11 +40,9 @@ def load_source_image() -> np.ndarray:
 
 
 def extract_both_upright_eyes(rgb: np.ndarray) -> np.ndarray:
-    # Rotate 90 degrees counter-clockwise so both eyes are upright together
     upright = cv2.rotate(rgb, cv2.ROTATE_90_COUNTERCLOCKWISE)
     h, w, _ = upright.shape
 
-    # Crop the region covering both eyes cleanly
     y1, y2 = int(h * 0.25), int(h * 0.56)
     x1, x2 = int(w * 0.14), int(w * 0.88)
 
@@ -72,7 +70,6 @@ def animate_both_eyes_frame(
     h, w, _ = eyes_rgb.shape
     gray = cv2.cvtColor(eyes_rgb, cv2.COLOR_RGB2GRAY)
 
-    # Split into left and right halves so each eye's iris/pupil tracks independently
     mid = w // 2
     halves = [
         (0, mid, eyes_rgb[:, :mid], gray[:, :mid]),
@@ -111,7 +108,6 @@ def animate_both_eyes_frame(
         ).astype(np.uint8)
         out[:, x_start:x_end] = blended_half
 
-    # Synchronized blink across both eyes
     if blink > 0.01:
         lid_h = int((h * 0.52) * blink)
         edge = max(4, int(h * 0.04))
@@ -134,7 +130,6 @@ def animate_both_eyes_frame(
                     out[y_bot, :] * (1 - alpha) + np.array([12, 9, 12]) * alpha
                 ).astype(np.uint8)
 
-    # Soft vignette so both eyes blend into pure black without hard box edges
     vignette_x = np.cos(np.linspace(-1.32, 1.32, w)) ** 1.3
     vignette_y = np.cos(np.linspace(-1.38, 1.38, h)) ** 1.6
     mask = np.outer(vignette_y, vignette_x)[..., None]
@@ -240,7 +235,7 @@ def main() -> None:
 
     frames_b64 = build_ascii_frames_b64(cols, blink_interval)
 
-    payload = json.dumps(
+    payload_json = json.dumps(
         {
             "frames": frames_b64,
             "fps": 11,
@@ -249,16 +244,15 @@ def main() -> None:
             "yesMessage": yes_message,
             "optionDelayMs": 2200,
         }
-    )
+    ).replace("</script>", "<\\/script>")
 
-    html = f"""
-    <!DOCTYPE html>
+    html_template = """<!DOCTYPE html>
     <html>
     <head>
       <meta charset="utf-8" />
       <style>
-        * {{ box-sizing: border-box; }}
-        body {{
+        * { box-sizing: border-box; }
+        body {
           margin: 0;
           background: #000;
           color: #f4f4f5;
@@ -267,8 +261,8 @@ def main() -> None:
           justify-content: center;
           align-items: center;
           min-height: 620px;
-        }}
-        .stage {{
+        }
+        .stage {
           position: relative;
           width: 100%;
           max-width: 760px;
@@ -282,22 +276,22 @@ def main() -> None:
           flex-direction: column;
           align-items: center;
           justify-content: flex-start;
-        }}
-        .eye-wrap {{
+        }
+        .eye-wrap {
           width: 100%;
           max-width: 700px;
           display: flex;
           justify-content: center;
-        }}
-        #eyeImg {{
+        }
+        #eyeImg {
           width: 100%;
           height: auto;
           border-radius: 8px;
           display: block;
           user-select: none;
           -webkit-user-drag: none;
-        }}
-        .caption-box {{
+        }
+        .caption-box {
           margin-top: 18px;
           min-height: 92px;
           width: 100%;
@@ -307,25 +301,25 @@ def main() -> None:
           flex-direction: column;
           gap: 8px;
           align-items: center;
-        }}
-        .line {{
+        }
+        .line {
           font-size: 16px;
           line-height: 1.5;
           color: #e4e4e7;
           opacity: 0;
           transform: translateY(8px);
           transition: opacity 0.65s ease, transform 0.65s ease;
-        }}
-        .line.show {{
+        }
+        .line.show {
           opacity: 1;
           transform: translateY(0);
-        }}
-        .line.primary {{
+        }
+        .line.primary {
           color: #ffffff;
           font-weight: 700;
           letter-spacing: 0.2px;
-        }}
-        .proposal-zone {{
+        }
+        .proposal-zone {
           margin-top: 14px;
           width: 100%;
           max-width: 680px;
@@ -336,29 +330,29 @@ def main() -> None:
           align-items: center;
           justify-content: flex-start;
           gap: 14px;
-        }}
-        .question {{
+        }
+        .question {
           font-size: 21px;
           font-weight: 700;
           color: #fff;
           text-align: center;
           opacity: 0;
           transition: opacity 0.6s ease;
-        }}
-        .question.show {{ opacity: 1; }}
-        .btn-arena {{
+        }
+        .question.show { opacity: 1; }
+        .btn-arena {
           position: relative;
           width: 100%;
           height: 108px;
           opacity: 0;
           pointer-events: none;
           transition: opacity 0.45s ease;
-        }}
-        .btn-arena.ready {{
+        }
+        .btn-arena.ready {
           opacity: 1;
           pointer-events: auto;
-        }}
-        .btn {{
+        }
+        .btn {
           position: absolute;
           top: 28px;
           padding: 11px 28px;
@@ -371,7 +365,217 @@ def main() -> None:
           user-select: none;
           -webkit-user-select: none;
           touch-action: none;
-        }}
-        #yesBtn {{
+        }
+        #yesBtn {
           left: calc(50% - 135px);
           background: #ffffff;
+          color: #000000;
+          box-shadow: 0 0 24px rgba(255, 255, 255, 0.25);
+          transition: transform 0.15s ease, background 0.2s ease;
+        }
+        #yesBtn:hover { transform: scale(1.06); }
+        #noBtn {
+          left: calc(50% + 35px);
+          background: #27272a;
+          color: #f4f4f5;
+          border: 1px solid #52525b;
+          transition: left 0.14s ease-out, top 0.14s ease-out;
+        }
+        .accepted {
+          display: none;
+          margin-top: 10px;
+          text-align: center;
+          padding: 16px 20px;
+          border: 1px solid #3f3f46;
+          border-radius: 12px;
+          background: rgba(255, 255, 255, 0.05);
+          max-width: 560px;
+        }
+        .accepted h3 {
+          margin: 0 0 6px;
+          font-size: 20px;
+          color: #fff;
+        }
+        .accepted p {
+          margin: 0;
+          font-size: 14px;
+          color: #d4d4d8;
+        }
+        .replay-btn {
+          margin-top: 12px;
+          background: transparent;
+          color: #a1a1aa;
+          border: 1px solid #3f3f46;
+          border-radius: 999px;
+          padding: 6px 16px;
+          font-size: 12px;
+          cursor: pointer;
+          font-family: inherit;
+        }
+      </style>
+    </head>
+    <body>
+      <div class="stage" id="stage">
+        <div class="eye-wrap">
+          <img id="eyeImg" alt="ASCII Eyes" />
+        </div>
+
+        <div class="caption-box" id="captionBox"></div>
+
+        <div class="proposal-zone" id="proposalZone">
+          <div class="question" id="questionEl"></div>
+          <div class="btn-arena" id="arena">
+            <button class="btn" id="yesBtn" type="button">Yes</button>
+            <button class="btn" id="noBtn" type="button">No</button>
+          </div>
+          <div class="accepted" id="acceptedBox">
+            <h3>She said Yes.</h3>
+            <p id="yesMsgEl"></p>
+            <button class="replay-btn" id="replayBtn" type="button">Replay</button>
+          </div>
+        </div>
+      </div>
+
+      <script id="appConfig" type="application/json">__PAYLOAD_JSON__</script>
+      <script>
+        const CFG = JSON.parse(document.getElementById("appConfig").textContent);
+        const eyeImg = document.getElementById("eyeImg");
+        const captionBox = document.getElementById("captionBox");
+        const questionEl = document.getElementById("questionEl");
+        const arena = document.getElementById("arena");
+        const yesBtn = document.getElementById("yesBtn");
+        const noBtn = document.getElementById("noBtn");
+        const acceptedBox = document.getElementById("acceptedBox");
+        const yesMsgEl = document.getElementById("yesMsgEl");
+        const replayBtn = document.getElementById("replayBtn");
+
+        let frameIdx = 0;
+        setInterval(() => {
+          if (!CFG.frames.length) return;
+          eyeImg.src = "data:image/png;base64," + CFG.frames[frameIdx];
+          frameIdx = (frameIdx + 1) % CFG.frames.length;
+        }, 1000 / CFG.fps);
+
+        let timers = [];
+        function clearTimers() {
+          timers.forEach(id => clearTimeout(id));
+          timers = [];
+        }
+
+        function resetNoButton() {
+          const aw = arena.clientWidth || 560;
+          yesBtn.style.left = Math.max(16, aw * 0.5 - 135) + "px";
+          yesBtn.style.top = "28px";
+          noBtn.style.left = Math.min(aw - 110, aw * 0.5 + 35) + "px";
+          noBtn.style.top = "28px";
+        }
+
+        function dodgeNoButton(pointerX, pointerY) {
+          const aw = arena.clientWidth || 560;
+          const ah = arena.clientHeight || 108;
+          const bw = noBtn.offsetWidth || 76;
+          const bh = noBtn.offsetHeight || 42;
+          const pad = 8;
+
+          let bestX = pad;
+          let bestY = pad;
+          let bestDist = -1;
+
+          for (let i = 0; i < 18; i++) {
+            const candX = pad + Math.random() * Math.max(1, aw - bw - pad * 2);
+            const candY = pad + Math.random() * Math.max(1, ah - bh - pad * 2);
+            const cx = candX + bw / 2;
+            const cy = candY + bh / 2;
+            const dist = Math.hypot(cx - pointerX, cy - pointerY);
+            if (dist > bestDist) {
+              bestDist = dist;
+              bestX = candX;
+              bestY = candY;
+            }
+          }
+          noBtn.style.left = bestX + "px";
+          noBtn.style.top = bestY + "px";
+        }
+
+        function startSequence() {
+          clearTimers();
+          captionBox.innerHTML = "";
+          questionEl.textContent = CFG.proposalQuestion;
+          questionEl.classList.remove("show");
+          arena.classList.remove("ready");
+          acceptedBox.style.display = "none";
+          yesMsgEl.textContent = CFG.yesMessage;
+          resetNoButton();
+
+          let offset = 700;
+          CFG.storyLines.forEach((txt, idx) => {
+            const tId = setTimeout(() => {
+              const div = document.createElement("div");
+              div.className = "line" + (idx === 0 ? " primary" : "");
+              div.textContent = txt;
+              captionBox.appendChild(div);
+              requestAnimationFrame(() => div.classList.add("show"));
+            }, offset);
+            timers.push(tId);
+            offset += 2400;
+          });
+
+          const qTimer = setTimeout(() => {
+            questionEl.classList.add("show");
+          }, offset + 500);
+          timers.push(qTimer);
+
+          const bTimer = setTimeout(() => {
+            resetNoButton();
+            arena.classList.add("ready");
+          }, offset + 500 + CFG.optionDelayMs);
+          timers.push(bTimer);
+        }
+
+        arena.addEventListener("mousemove", (e) => {
+          if (!arena.classList.contains("ready")) return;
+          const rect = arena.getBoundingClientRect();
+          const px = e.clientX - rect.left;
+          const py = e.clientY - rect.top;
+
+          const nRect = noBtn.getBoundingClientRect();
+          const ncx = nRect.left - rect.left + nRect.width / 2;
+          const ncy = nRect.top - rect.top + nRect.height / 2;
+
+          if (Math.hypot(px - ncx, py - ncy) < 92) {
+            dodgeNoButton(px, py);
+          }
+        });
+
+        ["mouseenter", "pointerenter", "pointerdown", "touchstart", "click"].forEach((evt) => {
+          noBtn.addEventListener(evt, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = arena.getBoundingClientRect();
+            const clientX = e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY;
+            const px = (clientX || rect.left + rect.width / 2) - rect.left;
+            const py = (clientY || rect.top + rect.height / 2) - rect.top;
+            dodgeNoButton(px, py);
+          }, { passive: false });
+        });
+
+        yesBtn.addEventListener("click", () => {
+          arena.classList.remove("ready");
+          acceptedBox.style.display = "block";
+        });
+
+        replayBtn.addEventListener("click", startSequence);
+
+        startSequence();
+      </script>
+    </body>
+    </html>
+    """
+
+    html = html_template.replace("__PAYLOAD_JSON__", payload_json)
+    components.html(html, height=650, scrolling=False)
+
+
+if __name__ == "__main__":
+    main()
