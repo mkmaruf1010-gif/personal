@@ -11,7 +11,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 st.set_page_config(
-    page_title="Pixel ASCII Eyes",
+    page_title="Pixel ASCII Face",
     layout="centered",
 )
 
@@ -30,128 +30,116 @@ def load_source_image() -> np.ndarray:
             img = cv2.imread(str(path))
             if img is not None:
                 return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    canvas = np.zeros((320, 640, 3), dtype=np.uint8)
-    for cx in (200, 440):
-        cv2.ellipse(canvas, (cx, 160), (110, 60), 0, 0, 360, (235, 235, 235), -1)
-        cv2.circle(canvas, (cx, 160), 38, (90, 110, 125), -1)
-        cv2.circle(canvas, (cx, 160), 17, (15, 15, 18), -1)
-        cv2.circle(canvas, (cx - 10, 148), 6, (255, 255, 255), -1)
+    canvas = np.zeros((480, 360, 3), dtype=np.uint8)
+    cv2.ellipse(canvas, (180, 250), (110, 155), 0, 0, 360, (215, 185, 165), -1)
     return canvas
 
 
-def extract_both_upright_eyes(rgb: np.ndarray) -> np.ndarray:
+def prepare_upright_face(rgb: np.ndarray) -> np.ndarray:
+    # Rotate 90 degrees counter-clockwise so the face is upright
     upright = cv2.rotate(rgb, cv2.ROTATE_90_COUNTERCLOCKWISE)
     h, w, _ = upright.shape
 
-    y1, y2 = int(h * 0.25), int(h * 0.56)
-    x1, x2 = int(w * 0.14), int(w * 0.88)
+    # Keep almost the full face frame, trimming only extreme outer border noise
+    y1, y2 = int(h * 0.03), int(h * 0.97)
+    x1, x2 = int(w * 0.04), int(w * 0.96)
+    face = upright[y1:y2, x1:x2]
+    if face.size == 0:
+        face = upright
 
-    both_eyes = upright[y1:y2, x1:x2]
-    if both_eyes.size == 0:
-        return upright
-    return cv2.resize(both_eyes, (640, 230), interpolation=cv2.INTER_CUBIC)
+    target_w = 420
+    target_h = max(240, int(target_w * (face.shape[0] / max(1, face.shape[1]))))
+    return cv2.resize(face, (target_w, target_h), interpolation=cv2.INTER_CUBIC)
 
 
-def compute_blink_factor(t: float, interval: float = 3.6) -> float:
+def compute_blink_factor(t: float, interval: float = 3.4) -> float:
     phase = t % interval
-    blink_duration = 0.28
+    blink_duration = 0.26
     if phase > blink_duration:
         return 0.0
     x = phase / blink_duration
     return math.sin(math.pi * x) ** 1.6
 
 
-def animate_both_eyes_frame(
-    eyes_rgb: np.ndarray,
+def apply_face_blink(
+    face_rgb: np.ndarray,
     blink: float,
-    gaze_x: float,
-    gaze_y: float,
+    eye_y_ratio: float = 0.40,
+    eye_h_ratio: float = 0.14,
 ) -> np.ndarray:
-    h, w, _ = eyes_rgb.shape
-    gray = cv2.cvtColor(eyes_rgb, cv2.COLOR_RGB2GRAY)
+    if blink <= 0.01:
+        return face_rgb.copy()
 
-    mid = w // 2
-    halves = [
-        (0, mid, eyes_rgb[:, :mid], gray[:, :mid]),
-        (mid, w, eyes_rgb[:, mid:], gray[:, mid:]),
-    ]
+    out = face_rgb.copy()
+    h, w, _ = out.shape
 
-    shift_x = int(np.clip(gaze_x, -1.0, 1.0) * 12)
-    shift_y = int(np.clip(gaze_y, -1.0, 1.0) * 7)
+    center_y = int(h * eye_y_ratio)
+    band_h = max(16, int(h * eye_h_ratio))
+    top = max(0, center_y - band_h // 2)
+    bot = min(h, center_y + band_h // 2)
 
-    out = eyes_rgb.copy()
-    for x_start, x_end, half_rgb, half_gray in halves:
-        hh, hw, _ = half_rgb.shape
-        blurred = cv2.GaussianBlur(half_gray, (15, 15), 0)
-        _, thresh = cv2.threshold(blurred, 58, 255, cv2.THRESH_BINARY_INV)
-        contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    # Sample nearby skin tone just above/below the eyes for natural eyelid closing
+    skin_samples = []
+    if top > 8:
+        skin_samples.append(out[max(0, top - 10) : max(1, top - 2), int(w * 0.25) : int(w * 0.75)].mean(axis=(0, 1)))
+    if h - bot > 8:
+        skin_samples.append(out[min(h - 2, bot + 2) : min(h, bot + 10), int(w * 0.25) : int(w * 0.75)].mean(axis=(0, 1)))
+    lid_color = np.mean(skin_samples, axis=0) if skin_samples else np.array([195.0, 165.0, 148.0])
+    lash_color = np.array([22.0, 16.0, 18.0])
 
-        if contours:
-            largest = max(contours, key=cv2.contourArea)
-            M = cv2.moments(largest)
-            if M["m00"] > 0:
-                cx = int(M["m10"] / M["m00"])
-                cy = int(M["m01"] / M["m00"])
-            else:
-                cx, cy = hw // 2, hh // 2
-        else:
-            cx, cy = hw // 2, hh // 2
+    closed_h = int((band_h * 0.56) * blink)
+    mid_y = (top + bot) // 2
+    lid_top = max(top, mid_y - closed_h)
+    lid_bot = min(bot, mid_y + closed_h)
 
-        yy, xx = np.mgrid[0:hh, 0:hw]
-        radius = min(hh, hw) * 0.25
-        iris_mask = np.exp(-(((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * radius**2)))
-        iris_mask = np.clip(iris_mask, 0.0, 1.0)[..., None]
+    if lid_bot > lid_top:
+        # Soft horizontal mask across the two eyes so outer cheeks stay untouched
+        x_grid = np.linspace(-1.0, 1.0, w)
+        eye_mask = np.exp(-((x_grid / 0.78) ** 4))
+        eye_mask = np.clip(eye_mask, 0.0, 1.0)[None, :, None]
 
-        shifted_half = np.roll(half_rgb, shift=(shift_y, shift_x), axis=(0, 1))
-        blended_half = (
-            half_rgb * (1.0 - 0.65 * iris_mask) + shifted_half * (0.65 * iris_mask)
+        band_slice = out[lid_top:lid_bot, :, :].astype(np.float32)
+        blended = band_slice * (1.0 - eye_mask * 0.92) + lid_color * (eye_mask * 0.92)
+        out[lid_top:lid_bot, :, :] = np.clip(blended, 0, 255).astype(np.uint8)
+
+        # Thin lash line where upper and lower lids meet
+        lash_y = int(np.clip(mid_y, 0, h - 1))
+        lash_row = out[lash_y, :, :].astype(np.float32)
+        out[lash_y, :, :] = np.clip(
+            lash_row * (1.0 - eye_mask[0, :, :] * 0.85) + lash_color * (eye_mask[0, :, :] * 0.85),
+            0,
+            255,
         ).astype(np.uint8)
-        out[:, x_start:x_end] = blended_half
 
-    if blink > 0.01:
-        lid_h = int((h * 0.52) * blink)
-        edge = max(4, int(h * 0.04))
-        top_end = min(h, lid_h)
-        bot_start = max(0, h - lid_h)
-
-        out[: max(0, top_end - edge), :] = (8, 6, 8)
-        out[min(h, bot_start + edge) :, :] = (8, 6, 8)
-
-        for i in range(edge):
-            alpha = i / edge
-            y_top = top_end - edge + i
-            if 0 <= y_top < h:
-                out[y_top, :] = (
-                    out[y_top, :] * alpha + np.array([12, 9, 12]) * (1 - alpha)
-                ).astype(np.uint8)
-            y_bot = bot_start + i
-            if 0 <= y_bot < h:
-                out[y_bot, :] = (
-                    out[y_bot, :] * (1 - alpha) + np.array([12, 9, 12]) * alpha
-                ).astype(np.uint8)
-
-    vignette_x = np.cos(np.linspace(-1.32, 1.32, w)) ** 1.3
-    vignette_y = np.cos(np.linspace(-1.38, 1.38, h)) ** 1.6
-    mask = np.outer(vignette_y, vignette_x)[..., None]
-    return np.clip(out * mask, 0, 255).astype(np.uint8)
+    return out
 
 
-def render_color_ascii_image(
+def render_color_ascii_face(
     rgb_frame: np.ndarray,
-    cols: int = 112,
-    cell_w: int = 7,
-    cell_h: int = 12,
+    cols: int = 128,
+    cell_w: int = 6,
+    cell_h: int = 10,
+    pixel_blocks: bool = False,
 ) -> Image.Image:
     h, w, _ = rgb_frame.shape
-    rows = max(14, int(cols * (h / max(1, w)) * (cell_w / cell_h)))
+    rows = max(24, int(cols * (h / max(1, w)) * (cell_w / cell_h)))
 
     small = cv2.resize(rgb_frame, (cols, rows), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)
 
     out_img = Image.new("RGB", (cols * cell_w, rows * cell_h), (0, 0, 0))
     draw = ImageDraw.Draw(out_img)
+
+    if pixel_blocks:
+        for y in range(rows):
+            py = y * cell_h
+            for x in range(cols):
+                r, g, b = int(small[y, x, 0]), int(small[y, x, 1]), int(small[y, x, 2])
+                draw.rectangle([x * cell_w, py, (x + 1) * cell_w - 1, py + cell_h - 1], fill=(r, g, b))
+        return out_img
+
     try:
-        font = ImageFont.truetype("DejaVuSansMono-Bold.ttf", cell_h - 1)
+        font = ImageFont.truetype("DejaVuSansMono-Bold.ttf", cell_h)
     except OSError:
         font = ImageFont.load_default()
 
@@ -169,27 +157,33 @@ def render_color_ascii_image(
 
 
 @st.cache_data(show_spinner=False)
-def build_ascii_frames_b64(
+def build_face_frames_b64(
     cols: int,
+    blink_enabled: bool,
     blink_interval: float,
-    num_frames: int = 42,
+    eye_y_ratio: float,
+    pixel_blocks: bool,
+    num_frames: int = 36,
 ) -> list[str]:
     source_rgb = load_source_image()
-    both_eyes = extract_both_upright_eyes(source_rgb)
+    face_rgb = prepare_upright_face(source_rgb)
 
     frames_b64 = []
-    duration = max(3.0, blink_interval * 1.35)
-    for i in range(num_frames):
-        t = (i / num_frames) * duration
-        blink = compute_blink_factor(t, interval=blink_interval)
-        gx = 0.14 * math.sin(2 * math.pi * i / num_frames)
-        gy = 0.08 * math.cos(2 * math.pi * i / num_frames)
+    duration = max(2.8, blink_interval * 1.2)
+    count = num_frames if blink_enabled else 1
 
-        animated = animate_both_eyes_frame(both_eyes, blink, gx, gy)
-        ascii_img = render_color_ascii_image(animated, cols=cols)
+    for i in range(count):
+        t = (i / max(1, count)) * duration
+        blink = compute_blink_factor(t, interval=blink_interval) if blink_enabled else 0.0
+        animated = apply_face_blink(face_rgb, blink=blink, eye_y_ratio=eye_y_ratio)
+        rendered = render_color_ascii_face(
+            animated,
+            cols=cols,
+            pixel_blocks=pixel_blocks,
+        )
 
         buf = io.BytesIO()
-        ascii_img.save(buf, format="PNG", optimize=True)
+        rendered.save(buf, format="PNG", optimize=True)
         frames_b64.append(base64.b64encode(buf.getvalue()).decode("ascii"))
     return frames_b64
 
@@ -199,26 +193,30 @@ def main() -> None:
         """
         <style>
         .stApp { background-color: #000000; color: #f5f5f5; }
-        .block-container { padding-top: 1rem; max-width: 820px; }
+        .block-container { padding-top: 1rem; max-width: 780px; }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
     with st.sidebar:
-        st.header("Settings")
-        cols = st.slider("ASCII Resolution", 76, 132, 112, step=4)
-        blink_interval = st.slider("Blink Interval (s)", 2.2, 5.5, 3.6, step=0.2)
+        st.header("Face & Render Settings")
+        render_style = st.radio("Style", ["Color ASCII", "Pixel Blocks"])
+        cols = st.slider("Resolution (Columns)", 84, 160, 128, step=4)
+        blink_enabled = st.toggle("Eye Blink", value=True)
+        blink_interval = st.slider("Blink Interval (s)", 2.0, 6.0, 3.4, step=0.2)
+        eye_y_ratio = st.slider("Blink Vertical Position", 0.25, 0.65, 0.40, step=0.01)
+
         story_lines_raw = st.text_area(
-            "Story Lines (one per line)",
+            "Lines under the face",
             value="\n".join(
                 [
-                    "This is the most beautiful eye I have ever seen.",
-                    "Every time I look into them, the whole world goes quiet.",
-                    "I didn't plan to fall this hard, yet here I am.",
+                    "This is the most beautiful face I have ever seen.",
+                    "Every detail here feels unreal.",
+                    "I keep coming back to this frame.",
                 ]
             ),
-            height=120,
+            height=110,
         )
         proposal_question = st.text_input(
             "Proposal Question",
@@ -226,14 +224,20 @@ def main() -> None:
         )
         yes_message = st.text_input(
             "On YES Message",
-            value="Best answer ever. Now come here and let me look at you properly.",
+            value="Best answer ever.",
         )
 
     story_lines = [line.strip() for line in story_lines_raw.splitlines() if line.strip()]
     if not story_lines:
-        story_lines = ["This is the most beautiful eye I have ever seen."]
+        story_lines = ["This is the most beautiful face I have ever seen."]
 
-    frames_b64 = build_ascii_frames_b64(cols, blink_interval)
+    frames_b64 = build_face_frames_b64(
+        cols=cols,
+        blink_enabled=blink_enabled,
+        blink_interval=blink_interval,
+        eye_y_ratio=eye_y_ratio,
+        pixel_blocks=(render_style == "Pixel Blocks"),
+    )
 
     payload_json = json.dumps(
         {
@@ -259,52 +263,47 @@ def main() -> None:
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           display: flex;
           justify-content: center;
-          align-items: center;
-          min-height: 620px;
+          padding: 12px;
         }
         .stage {
-          position: relative;
           width: 100%;
-          max-width: 760px;
-          min-height: 580px;
+          max-width: 680px;
           background: #000;
-          border: 1px solid #1f1f23;
+          border: 1px solid #222;
           border-radius: 14px;
-          padding: 20px 18px 28px;
-          overflow: hidden;
+          padding: 18px 16px 28px;
           display: flex;
           flex-direction: column;
           align-items: center;
-          justify-content: flex-start;
         }
-        .eye-wrap {
+        .face-wrap {
           width: 100%;
-          max-width: 700px;
+          max-width: 440px;
           display: flex;
           justify-content: center;
         }
-        #eyeImg {
+        #faceImg {
           width: 100%;
           height: auto;
-          border-radius: 8px;
+          border-radius: 10px;
           display: block;
           user-select: none;
           -webkit-user-drag: none;
         }
         .caption-box {
-          margin-top: 18px;
-          min-height: 92px;
+          margin-top: 16px;
+          min-height: 86px;
           width: 100%;
-          max-width: 680px;
+          max-width: 600px;
           text-align: center;
           display: flex;
           flex-direction: column;
-          gap: 8px;
+          gap: 7px;
           align-items: center;
         }
         .line {
           font-size: 16px;
-          line-height: 1.5;
+          line-height: 1.45;
           color: #e4e4e7;
           opacity: 0;
           transform: translateY(8px);
@@ -317,19 +316,16 @@ def main() -> None:
         .line.primary {
           color: #ffffff;
           font-weight: 700;
-          letter-spacing: 0.2px;
         }
         .proposal-zone {
-          margin-top: 14px;
+          margin-top: 12px;
           width: 100%;
-          max-width: 680px;
+          max-width: 620px;
           min-height: 155px;
-          position: relative;
           display: flex;
           flex-direction: column;
           align-items: center;
-          justify-content: flex-start;
-          gap: 14px;
+          gap: 12px;
         }
         .question {
           font-size: 21px;
@@ -363,17 +359,13 @@ def main() -> None:
           border: none;
           cursor: pointer;
           user-select: none;
-          -webkit-user-select: none;
           touch-action: none;
         }
         #yesBtn {
           left: calc(50% - 135px);
           background: #ffffff;
           color: #000000;
-          box-shadow: 0 0 24px rgba(255, 255, 255, 0.25);
-          transition: transform 0.15s ease, background 0.2s ease;
         }
-        #yesBtn:hover { transform: scale(1.06); }
         #noBtn {
           left: calc(50% + 35px);
           background: #27272a;
@@ -383,24 +375,16 @@ def main() -> None:
         }
         .accepted {
           display: none;
-          margin-top: 10px;
+          margin-top: 8px;
           text-align: center;
           padding: 16px 20px;
           border: 1px solid #3f3f46;
           border-radius: 12px;
-          background: rgba(255, 255, 255, 0.05);
-          max-width: 560px;
+          background: rgba(255, 255, 255, 0.06);
+          max-width: 520px;
         }
-        .accepted h3 {
-          margin: 0 0 6px;
-          font-size: 20px;
-          color: #fff;
-        }
-        .accepted p {
-          margin: 0;
-          font-size: 14px;
-          color: #d4d4d8;
-        }
+        .accepted h3 { margin: 0 0 6px; font-size: 20px; color: #fff; }
+        .accepted p { margin: 0; font-size: 14px; color: #d4d4d8; }
         .replay-btn {
           margin-top: 12px;
           background: transparent;
@@ -415,167 +399,6 @@ def main() -> None:
       </style>
     </head>
     <body>
-      <div class="stage" id="stage">
-        <div class="eye-wrap">
-          <img id="eyeImg" alt="ASCII Eyes" />
-        </div>
-
-        <div class="caption-box" id="captionBox"></div>
-
-        <div class="proposal-zone" id="proposalZone">
-          <div class="question" id="questionEl"></div>
-          <div class="btn-arena" id="arena">
-            <button class="btn" id="yesBtn" type="button">Yes</button>
-            <button class="btn" id="noBtn" type="button">No</button>
-          </div>
-          <div class="accepted" id="acceptedBox">
-            <h3>She said Yes.</h3>
-            <p id="yesMsgEl"></p>
-            <button class="replay-btn" id="replayBtn" type="button">Replay</button>
-          </div>
-        </div>
-      </div>
-
-      <script id="appConfig" type="application/json">__PAYLOAD_JSON__</script>
-      <script>
-        const CFG = JSON.parse(document.getElementById("appConfig").textContent);
-        const eyeImg = document.getElementById("eyeImg");
-        const captionBox = document.getElementById("captionBox");
-        const questionEl = document.getElementById("questionEl");
-        const arena = document.getElementById("arena");
-        const yesBtn = document.getElementById("yesBtn");
-        const noBtn = document.getElementById("noBtn");
-        const acceptedBox = document.getElementById("acceptedBox");
-        const yesMsgEl = document.getElementById("yesMsgEl");
-        const replayBtn = document.getElementById("replayBtn");
-
-        let frameIdx = 0;
-        setInterval(() => {
-          if (!CFG.frames.length) return;
-          eyeImg.src = "data:image/png;base64," + CFG.frames[frameIdx];
-          frameIdx = (frameIdx + 1) % CFG.frames.length;
-        }, 1000 / CFG.fps);
-
-        let timers = [];
-        function clearTimers() {
-          timers.forEach(id => clearTimeout(id));
-          timers = [];
-        }
-
-        function resetNoButton() {
-          const aw = arena.clientWidth || 560;
-          yesBtn.style.left = Math.max(16, aw * 0.5 - 135) + "px";
-          yesBtn.style.top = "28px";
-          noBtn.style.left = Math.min(aw - 110, aw * 0.5 + 35) + "px";
-          noBtn.style.top = "28px";
-        }
-
-        function dodgeNoButton(pointerX, pointerY) {
-          const aw = arena.clientWidth || 560;
-          const ah = arena.clientHeight || 108;
-          const bw = noBtn.offsetWidth || 76;
-          const bh = noBtn.offsetHeight || 42;
-          const pad = 8;
-
-          let bestX = pad;
-          let bestY = pad;
-          let bestDist = -1;
-
-          for (let i = 0; i < 18; i++) {
-            const candX = pad + Math.random() * Math.max(1, aw - bw - pad * 2);
-            const candY = pad + Math.random() * Math.max(1, ah - bh - pad * 2);
-            const cx = candX + bw / 2;
-            const cy = candY + bh / 2;
-            const dist = Math.hypot(cx - pointerX, cy - pointerY);
-            if (dist > bestDist) {
-              bestDist = dist;
-              bestX = candX;
-              bestY = candY;
-            }
-          }
-          noBtn.style.left = bestX + "px";
-          noBtn.style.top = bestY + "px";
-        }
-
-        function startSequence() {
-          clearTimers();
-          captionBox.innerHTML = "";
-          questionEl.textContent = CFG.proposalQuestion;
-          questionEl.classList.remove("show");
-          arena.classList.remove("ready");
-          acceptedBox.style.display = "none";
-          yesMsgEl.textContent = CFG.yesMessage;
-          resetNoButton();
-
-          let offset = 700;
-          CFG.storyLines.forEach((txt, idx) => {
-            const tId = setTimeout(() => {
-              const div = document.createElement("div");
-              div.className = "line" + (idx === 0 ? " primary" : "");
-              div.textContent = txt;
-              captionBox.appendChild(div);
-              requestAnimationFrame(() => div.classList.add("show"));
-            }, offset);
-            timers.push(tId);
-            offset += 2400;
-          });
-
-          const qTimer = setTimeout(() => {
-            questionEl.classList.add("show");
-          }, offset + 500);
-          timers.push(qTimer);
-
-          const bTimer = setTimeout(() => {
-            resetNoButton();
-            arena.classList.add("ready");
-          }, offset + 500 + CFG.optionDelayMs);
-          timers.push(bTimer);
-        }
-
-        arena.addEventListener("mousemove", (e) => {
-          if (!arena.classList.contains("ready")) return;
-          const rect = arena.getBoundingClientRect();
-          const px = e.clientX - rect.left;
-          const py = e.clientY - rect.top;
-
-          const nRect = noBtn.getBoundingClientRect();
-          const ncx = nRect.left - rect.left + nRect.width / 2;
-          const ncy = nRect.top - rect.top + nRect.height / 2;
-
-          if (Math.hypot(px - ncx, py - ncy) < 92) {
-            dodgeNoButton(px, py);
-          }
-        });
-
-        ["mouseenter", "pointerenter", "pointerdown", "touchstart", "click"].forEach((evt) => {
-          noBtn.addEventListener(evt, (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const rect = arena.getBoundingClientRect();
-            const clientX = e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX;
-            const clientY = e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY;
-            const px = (clientX || rect.left + rect.width / 2) - rect.left;
-            const py = (clientY || rect.top + rect.height / 2) - rect.top;
-            dodgeNoButton(px, py);
-          }, { passive: false });
-        });
-
-        yesBtn.addEventListener("click", () => {
-          arena.classList.remove("ready");
-          acceptedBox.style.display = "block";
-        });
-
-        replayBtn.addEventListener("click", startSequence);
-
-        startSequence();
-      </script>
-    </body>
-    </html>
-    """
-
-    html = html_template.replace("__PAYLOAD_JSON__", payload_json)
-    components.html(html, height=650, scrolling=False)
-
-
-if __name__ == "__main__":
-    main()
+      <div class="stage">
+        <div class="face-wrap">
+          <img id
