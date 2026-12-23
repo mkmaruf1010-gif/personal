@@ -18,6 +18,7 @@ IMAGE_CANDIDATES = [
     "eye.jpg",
     "eye.png",
 ]
+PLAYER_HTML_PATH = Path("player.html")
 
 
 def load_source_image() -> np.ndarray:
@@ -216,118 +217,13 @@ def main() -> None:
         }
     ).replace("</script>", "<\\/script>")
 
-    html_template = r"""<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; background: #000; color: #f4f4f5;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      display: flex; justify-content: center; padding: 12px;
-    }
-    .stage {
-      width: 100%; max-width: 680px; background: #000; border: 1px solid #222;
-      border-radius: 14px; padding: 18px 16px 28px; display: flex;
-      flex-direction: column; align-items: center;
-    }
-    .face-wrap { width: 100%; max-width: 440px; display: flex; justify-content: center; }
-    #faceImg { width: 100%; height: auto; border-radius: 10px; display: block; user-select: none; }
-    .caption-box {
-      margin-top: 16px; min-height: 86px; width: 100%; max-width: 600px;
-      text-align: center; display: flex; flex-direction: column; gap: 7px; align-items: center;
-    }
-    .line {
-      font-size: 16px; line-height: 1.45; color: #e4e4e7; opacity: 0;
-      transform: translateY(8px); transition: opacity 0.65s ease, transform 0.65s ease;
-    }
-    .line.show { opacity: 1; transform: translateY(0); }
-    .line.primary { color: #fff; font-weight: 700; }
-    .proposal-zone {
-      margin-top: 12px; width: 100%; max-width: 620px; min-height: 155px;
-      display: flex; flex-direction: column; align-items: center; gap: 12px;
-    }
-    .question { font-size: 21px; font-weight: 700; color: #fff; text-align: center; opacity: 0; transition: opacity 0.6s ease; }
-    .question.show { opacity: 1; }
-    .btn-arena { position: relative; width: 100%; height: 108px; opacity: 0; pointer-events: none; transition: opacity 0.45s ease; }
-    .btn-arena.ready { opacity: 1; pointer-events: auto; }
-    .btn {
-      position: absolute; top: 28px; padding: 11px 28px; font-size: 15px; font-weight: 700;
-      font-family: inherit; border-radius: 999px; border: none; cursor: pointer; user-select: none; touch-action: none;
-    }
-    #yesBtn { left: calc(50% - 135px); background: #fff; color: #000; }
-    #noBtn { left: calc(50% + 35px); background: #27272a; color: #f4f4f5; border: 1px solid #52525b; transition: left 0.14s ease-out, top 0.14s ease-out; }
-    .accepted {
-      display: none; margin-top: 8px; text-align: center; padding: 16px 20px;
-      border: 1px solid #3f3f46; border-radius: 12px; background: rgba(255,255,255,0.06); max-width: 520px;
-    }
-    .accepted h3 { margin: 0 0 6px; font-size: 20px; color: #fff; }
-    .accepted p { margin: 0; font-size: 14px; color: #d4d4d8; }
-    .replay-btn {
-      margin-top: 12px; background: transparent; color: #a1a1aa; border: 1px solid #3f3f46;
-      border-radius: 999px; padding: 6px 16px; font-size: 12px; cursor: pointer; font-family: inherit;
-    }
-  </style>
-</head>
-<body>
-  <div class="stage">
-    <div class="face-wrap"><img id="faceImg" alt="Pixel ASCII Face" /></div>
-    <div class="caption-box" id="captionBox"></div>
-    <div class="proposal-zone">
-      <div class="question" id="questionEl"></div>
-      <div class="btn-arena" id="arena">
-        <button class="btn" id="yesBtn" type="button">Yes</button>
-        <button class="btn" id="noBtn" type="button">No</button>
-      </div>
-      <div class="accepted" id="acceptedBox">
-        <h3>She said Yes.</h3>
-        <p id="yesMsgEl"></p>
-        <button class="replay-btn" id="replayBtn" type="button">Replay</button>
-      </div>
-    </div>
-  </div>
-  <script id="appConfig" type="application/json">__PAYLOAD_JSON__</script>
-  <script>
-    const CFG = JSON.parse(document.getElementById("appConfig").textContent);
-    const faceImg = document.getElementById("faceImg");
-    const captionBox = document.getElementById("captionBox");
-    const questionEl = document.getElementById("questionEl");
-    const arena = document.getElementById("arena");
-    const yesBtn = document.getElementById("yesBtn");
-    const noBtn = document.getElementById("noBtn");
-    const acceptedBox = document.getElementById("acceptedBox");
-    const yesMsgEl = document.getElementById("yesMsgEl");
-    const replayBtn = document.getElementById("replayBtn");
+    if not PLAYER_HTML_PATH.exists():
+        st.error("player.html missing in repository root.")
+        return
 
-    let frameIdx = 0;
-    if (CFG.frames.length) {
-      faceImg.src = "data:image/png;base64," + CFG.frames[0];
-      if (CFG.frames.length > 1) {
-        setInterval(() => {
-          frameIdx = (frameIdx + 1) % CFG.frames.length;
-          faceImg.src = "data:image/png;base64," + CFG.frames[frameIdx];
-        }, 1000 / CFG.fps);
-      }
-    }
+    html = PLAYER_HTML_PATH.read_text(encoding="utf-8").replace("__PAYLOAD_JSON__", payload_json)
+    components.html(html, height=820, scrolling=False)
 
-    let timers = [];
-    function clearTimers() { timers.forEach(id => clearTimeout(id)); timers = []; }
 
-    function resetButtons() {
-      const aw = arena.clientWidth || 560;
-      yesBtn.style.left = Math.max(16, aw * 0.5 - 135) + "px";
-      yesBtn.style.top = "28px";
-      noBtn.style.left = Math.min(aw - 110, aw * 0.5 + 35) + "px";
-      noBtn.style.top = "28px";
-    }
-
-    function dodgeNoButton(pointerX, pointerY) {
-      const aw = arena.clientWidth || 560, ah = arena.clientHeight || 108;
-      const bw = noBtn.offsetWidth || 76, bh = noBtn.offsetHeight || 42, pad = 8;
-      let bestX = pad, bestY = pad, bestDist = -1;
-      for (let i = 0; i < 18; i++) {
-        const candX = pad + Math.random() * Math.max(1, aw - bw - pad * 2);
-        const candY = pad + Math.random() * Math.max(1, ah - bh - pad * 2);
-        const dist = Math.hypot((candX + bw / 2) - pointerX, (candY + bh / 2) - pointerY);
-        if (dist > bestDist) { bestDist = dist; bestX = candX; bestY = candY; }
+if __name__ == "__main__":
+    main()
