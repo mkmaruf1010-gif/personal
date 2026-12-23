@@ -129,19 +129,6 @@
         octx.clearRect(0, 0, w, h);
         octx.drawImage(img, 0, 0, w, h);
 
-        if (blink > 0.01) {
-          const eyeCenterY = h * CFG.eyeYRatio;
-          const eyeBandH = h * 0.22;
-          const closeH = (eyeBandH * 0.56) * blink;
-
-          octx.fillStyle = "rgba(196, 162, 145, " + (0.94 * blink) + ")";
-          octx.fillRect(w * 0.12, eyeCenterY - closeH, w * 0.34, closeH * 2);
-          octx.fillRect(w * 0.56, eyeCenterY - closeH, w * 0.34, closeH * 2);
-
-          octx.fillStyle = "rgba(22, 15, 18, " + (0.88 * blink) + ")";
-          octx.fillRect(w * 0.14, eyeCenterY - 1.5, w * 0.30, 3);
-          octx.fillRect(w * 0.58, eyeCenterY - 1.5, w * 0.30, 3);
-        }
 
         ctx.fillStyle = "#000";
         ctx.fillRect(0, 0, w, h);
